@@ -1,4 +1,4 @@
-# @comment -- "The Bravos pull-request security gate as a reusable action: the same rulings as `bravos sync --ci`'s bravos-pr-gate.yml and the pre-PR hook. Deterministic: it runs guardlink only, spends no model and needs no secret or licence. A gate input that fails or does not parse fails the step as unknown, never passes."
+# @comment -- "The Bravos pull-request security gate as a reusable action: the same rulings as `bravos sync --ci`'s bravos-pr-gate.yml and the pre-PR hook. Deterministic: it runs guardlink (and the base branch's Bravos records check, report-only), spends no model and needs no secret you add or licence. A gate input that fails or does not parse fails the step as unknown, never passes."
 name: Bravos security gate
 description: "Gate pull requests on the GuardLink threat model: lint new claims, require disclosed exposures, block confirmed exploits."
 author: BugB Technologies
@@ -14,14 +14,20 @@ inputs:
     description: The pull request description. Each new unmitigated exposure must be named in it by threat and asset id.
     default: ${{ github.event.pull_request.body }}
   guardlink-version:
-    description: The guardlink version from npm. Defaults to the version Bravos pins.
-    default: '2.5.0'
+    description: The guardlink version from npm. Defaults to the version Bravos pins (Bravos 1.25.0).
+    default: '2.7.1'
   working-directory:
     description: The directory that holds the threat model (.guardlink/).
     default: '.'
   sarif:
     description: Write guardlink.sarif for code scanning ('true' or 'false').
     default: 'true'
+  records-check:
+    description: "Report whether a code owner approved each security decision record this pull request changes ('true' or 'false'). Report-only: it never fails the step. Needs the workflow's pull-requests: read permission."
+    default: 'true'
+  github-token:
+    description: The token the records check reads reviews with. The job's own token is enough.
+    default: ${{ github.token }}
 
 outputs:
   sarif-file:
@@ -163,6 +169,28 @@ runs:
           printf '%s' "$hits"
           exit 1
         fi
+
+    # @comment -- "Security decision records (Bravos 1.25.0): whether a code owner approved each record this pull request changes, and the pull request that last changed each other record, read with the job's own token. Report-only, never a failure: the base branch's protection is what makes a pull request wait for that review. As in bravos-pr-gate.yml, the base branch's copy of Bravos's records check runs, never this pull request's; a repository whose base branch has no Bravos 1.25.0 copy is told so and skipped."
+    - name: Security decision records reviewed by their code owners
+      if: always() && inputs.records-check == 'true' && steps.base.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        BASE_SHA: ${{ steps.base.outputs.sha }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: |
+        [[ -d .guardlink/records ]] || exit 0
+        lib="$RUNNER_TEMP/bravos-records-lib"
+        mkdir -p "$lib"
+        for f in records principles context; do
+          if ! git show "$BASE_SHA:.bravos/hooks/lib/$f.mjs" > "$lib/$f.mjs" 2> /dev/null; then
+            echo "The base branch has no Bravos records review check yet (Bravos 1.25.0's bravos setup adds it); records were not checked here." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+        done
+        grep -q verify-github "$lib/records.mjs" || { echo "The base branch's Bravos predates the records review check (Bravos 1.25.0's bravos setup adds it)." >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+        node "$lib/records.mjs" verify-github
 
     - name: Undefended paths (informational)
       shell: bash

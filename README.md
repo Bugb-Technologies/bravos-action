@@ -12,10 +12,16 @@ as the pre-PR gate in [Bravos](https://docs.bugb.io/bravos/):
 4. **No confirmed exploit on a changed file**, unless that file carries an
    `@ticket` for it.
 
-It also writes `guardlink.sarif` for code scanning.
+It also writes `guardlink.sarif` for code scanning, and, where the repository keeps
+Bravos security decision records (`.guardlink/records/`), reports whether a code
+owner approved each record the pull request changes. That report never fails the
+step: your branch protection is what makes a pull request wait for the review. It
+runs the base branch's copy of Bravos's check, never the pull request's, and reads
+reviews with the job's own token.
 
-It runs guardlink only: no model, no secret and no licence. A gate input that fails
-or does not parse fails the step as unknown; it never passes.
+It runs guardlink (and, for the records report, Node): no model, no secret you add and
+no licence. A gate input that fails or does not parse fails the step as unknown; it
+never passes.
 
 ## Use
 
@@ -29,6 +35,8 @@ permissions:
   contents: read
   security-events: write
   actions: read
+  # For the security decision records check (report-only); leave it out to skip that check.
+  pull-requests: read
 
 jobs:
   gate:
@@ -56,8 +64,10 @@ re-runs the gate when the description is changed to disclose an exposure.
 | `base-ref` | the pull request's base branch | the branch to compare against |
 | `pr-body` | the pull request description | where new exposures must be named |
 | `working-directory` | `.` | the folder that holds `.guardlink/` |
-| `guardlink-version` | `2.5.0` | the guardlink version installed from npm |
+| `guardlink-version` | `2.7.1` | the guardlink version installed from npm (the one Bravos 1.25.0 pins) |
 | `sarif` | `true` | write `guardlink.sarif` |
+| `records-check` | `true` | report whether a code owner approved each security decision record this pull request changes; never fails the step |
+| `github-token` | the job's token | the token the records check reads reviews with |
 
 ## Outputs
 
