@@ -64,7 +64,7 @@ re-runs the gate when the description is changed to disclose an exposure.
 | `base-ref` | the pull request's base branch | the branch to compare against |
 | `pr-body` | the pull request description | where new exposures must be named |
 | `working-directory` | `.` | the folder that holds `.guardlink/` |
-| `guardlink-version` | `2.7.1` | the guardlink version installed from npm (the one Bravos 1.25.0 pins) |
+| `guardlink-version` | `2.9.0` | the guardlink version installed from npm (the one Bravos 1.39.0 pins) |
 | `sarif` | `true` | write `guardlink.sarif` |
 | `records-check` | `true` | report whether a code owner approved each security decision record this pull request changes; never fails the step |
 | `github-token` | the job's token | the token the records check reads reviews with |
