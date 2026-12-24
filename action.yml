@@ -14,8 +14,8 @@ inputs:
     description: The pull request description. Each new unmitigated exposure must be named in it by threat and asset id.
     default: ${{ github.event.pull_request.body }}
   guardlink-version:
-    description: The guardlink version from npm. Defaults to the version Bravos pins (Bravos 1.25.0).
-    default: '2.7.1'
+    description: The guardlink version from npm. Defaults to the version Bravos pins (Bravos 1.39.0).
+    default: '2.9.0'
   working-directory:
     description: The directory that holds the threat model (.guardlink/).
     default: '.'
