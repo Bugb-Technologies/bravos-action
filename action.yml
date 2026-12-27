@@ -1,7 +1,7 @@
-# @comment -- "The Bravos pull-request security gate as a reusable action: the same rulings as `bravos sync --ci`'s bravos-pr-gate.yml and the pre-PR hook. Deterministic: it runs guardlink (and the base branch's Bravos records check, report-only), spends no model and needs no secret you add or licence. A gate input that fails or does not parse fails the step as unknown, never passes."
+# @comment -- "The Bravos pull-request security gate as a reusable action: the same rulings as the bravos-pr-gate.yml that `bravos setup --ci` writes and the pre-PR hook. Deterministic: it runs guardlink (and the base branch's Bravos records check, report-only), spends no model and needs no secret you add or licence. A gate input that fails or does not parse fails the step as unknown, never passes."
 name: Bravos security gate
 description: "Gate pull requests on the GuardLink threat model: lint new claims, require disclosed exposures, block confirmed exploits."
-author: BugB Technologies
+author: Bugb Technologies
 branding:
   icon: shield
   color: gray-dark
@@ -14,7 +14,7 @@ inputs:
     description: The pull request description. Each new unmitigated exposure must be named in it by threat and asset id.
     default: ${{ github.event.pull_request.body }}
   guardlink-version:
-    description: The guardlink version from npm. Defaults to the version Bravos pins (Bravos 1.39.0).
+    description: The guardlink version from npm. Defaults to the version Bravos pins (Bravos 1.41.0).
     default: '2.9.0'
   working-directory:
     description: The directory that holds the threat model (.guardlink/).
@@ -55,7 +55,7 @@ runs:
           exit 1
         fi
 
-    - uses: actions/setup-node@v4
+    - uses: actions/setup-node@v7
       with:
         node-version: 22
 
@@ -73,7 +73,7 @@ runs:
         BASE_REF: ${{ inputs.base-ref }}
       run: echo "sha=$(git merge-base HEAD "origin/$BASE_REF")" >> "$GITHUB_OUTPUT"
 
-    # Whole-token id matching shared by the disclosure and @ticket checks: `#api` is not `#api-key`.
+    # Whole-token id matching for the disclosure check: `#api` is not `#api-key`.
     - name: jq helpers
       shell: bash
       run: |
@@ -137,7 +137,9 @@ runs:
         fi
 
     # A confirmed-exploitable claim on a file this PR changes blocks it, unless that same file carries
-    # a ticket line (the @ticket verb) for the same threat and asset.
+    # a ticket (the @ticket verb) for the same threat and asset. The tickets are the ones guardlink
+    # parsed, so text in product code never counts. A ticket counts through its until date (UTC) and
+    # stops counting the day after.
     - name: No confirmed exploit on a changed path
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -154,19 +156,26 @@ runs:
           exit 1
         fi
         git diff --relative --name-only "$BASE_SHA"...HEAD > "$RUNNER_TEMP/changed.txt"
-        jq -r '.confirmed[] | [.location.file, (.location.line | tostring), .threat, .asset, (.severity // "unrated")] | @tsv' "$ci" > "$RUNNER_TEMP/confirmed.tsv"
-        hits=""
-        while IFS=$'\t' read -r file line threat asset severity; do
-          grep -qxF -- "$file" "$RUNNER_TEMP/changed.txt" || continue
-          if [ -f "$file" ] && jq -Rne -L "$RUNNER_TEMP" --arg t "$threat" --arg a "$asset" 'include "named";
-               [inputs | select(contains("@ticket") and named(.; $t) and named(.; $a))] | length > 0' < "$file" > /dev/null; then
-            continue
-          fi
-          hits+="$severity $threat on $asset — $file:$line"$'\n'
-        done < "$RUNNER_TEMP/confirmed.tsv"
-        if [ -n "$hits" ]; then
-          echo "::error::Confirmed-exploitable claims on changed files, with no @ticket for them in that file:"
-          printf '%s' "$hits"
+        jq --rawfile changed "$RUNNER_TEMP/changed.txt" '($changed | split("\n") | map(select(. != ""))) as $files
+          | [.confirmed[] | select(.location.file as $f | any($files[]; . == $f))]' "$ci" > "$RUNNER_TEMP/affected.json"
+        if [ "$(jq 'length' "$RUNNER_TEMP/affected.json")" = "0" ]; then exit 0; fi
+        tickets="$RUNNER_TEMP/tickets.json"
+        if ! guardlink lookup tickets > "$tickets" || ! jq -e '.type == "tickets" and (.results | type == "array")' "$tickets" > /dev/null; then
+          echo "::error::unknown: guardlink lookup tickets failed or returned no ticket list"
+          exit 1
+        fi
+        jq -r --slurpfile t "$tickets" '
+          (now | strftime("%Y-%m-%d")) as $today
+          | .[] | . as $c
+          | [$t[0].results[] | select(.file == $c.location.file and .threat == $c.threat and .asset == $c.asset
+              and (.ref | strings | test("\\S")))] as $on
+          | select(any($on[]; .due == null or ((.due | test("^\\d{4}-\\d{2}-\\d{2}$")) and .due >= $today)) | not)
+          | "\(.severity // "unrated") \(.threat) on \(.asset) — \(.location.file):\(.location.line)"
+            + (if $on == [] then "" else " [@ticket past its date: \([$on[] | "\(.ref) (until \(.due))"] | join(", "))]" end)
+        ' "$RUNNER_TEMP/affected.json" > "$RUNNER_TEMP/unticketed.txt"
+        if [ -s "$RUNNER_TEMP/unticketed.txt" ]; then
+          echo "::error::Confirmed-exploitable claims on changed files, with no current @ticket for them in that file:"
+          cat "$RUNNER_TEMP/unticketed.txt"
           exit 1
         fi
 
