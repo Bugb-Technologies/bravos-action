@@ -1,4 +1,4 @@
-# @comment -- "Runs the action against test/fixture three ways: the unchanged fixture passes; a commit that adds an exposure the description does not name fails; the same commit with the exposure named passes. The second run must fail, or this workflow fails."
+# @comment -- "Runs the action against test/fixture. The unchanged fixture passes; a commit that adds an exposure the description does not name fails; the same commit with the exposure named passes. Then the exposure is marked confirmed: it fails with no ticket and with a ticket whose until date was yesterday, and passes with a ticket whose date has not passed. Each run that must fail and does not fails this workflow."
 name: self-test
 
 on:
@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -65,12 +65,68 @@ jobs:
           working-directory: test/fixture
           pr-body: 'Adds an export route. Security gate: #cmdi on #api, audited.'
 
+      - name: Mark the exposure confirmed
+        shell: bash
+        working-directory: test/fixture
+        run: |
+          sed -i 's|^# @audit #api -- "export name.*|&\n# @confirmed #cmdi on #api [critical] cwe:CWE-78 -- "POST /export with name=x;id returned uid=0"|' app/server.py
+          grep -q '@confirmed' app/server.py
+          git commit -qam "mark confirmed"
+
+      - name: Confirmed with no ticket fails
+        id: unticketed
+        continue-on-error: true
+        uses: ./
+        with:
+          base-ref: main
+          working-directory: test/fixture
+          pr-body: 'Adds an export route. Security gate: #cmdi on #api, audited.'
+          sarif: 'false'
+
+      - name: Add a ticket whose date was yesterday
+        shell: bash
+        working-directory: test/fixture
+        run: |
+          sed -i "s|^# @confirmed #cmdi.*|&\n# @ticket #cmdi on #api SEC-1 until $(date -u -d yesterday +%F) -- \"validate the export name\"|" app/server.py
+          grep -q '@ticket' app/server.py
+          git commit -qam "add ticket"
+
+      - name: Confirmed with a lapsed ticket fails
+        id: lapsed
+        continue-on-error: true
+        uses: ./
+        with:
+          base-ref: main
+          working-directory: test/fixture
+          pr-body: 'Adds an export route. Security gate: #cmdi on #api, audited.'
+          sarif: 'false'
+
+      # Tomorrow rather than today, so a run that crosses midnight UTC still passes.
+      - name: Give the ticket a date that has not passed
+        shell: bash
+        working-directory: test/fixture
+        run: |
+          sed -i -E "s|until [0-9-]+|until $(date -u -d tomorrow +%F)|" app/server.py
+          git commit -qam "agree a new date"
+
+      - name: Confirmed with a current ticket passes
+        uses: ./
+        with:
+          base-ref: main
+          working-directory: test/fixture
+          pr-body: 'Adds an export route. Security gate: #cmdi on #api, audited.'
+          sarif: 'false'
+
       - name: Check the outcomes
         shell: bash
         env:
+          UNTICKETED: ${{ steps.unticketed.outcome }}
+          LAPSED: ${{ steps.lapsed.outcome }}
           UNDISCLOSED: ${{ steps.undisclosed.outcome }}
           COUNT: ${{ steps.disclosed.outputs.new-exposures }}
         run: |
           [ "$UNDISCLOSED" = "failure" ] || { echo "::error::the undisclosed exposure did not fail the gate ($UNDISCLOSED)"; exit 1; }
           [ "$COUNT" = "1" ] || { echo "::error::expected 1 new exposure, got '$COUNT'"; exit 1; }
-          echo "undisclosed: $UNDISCLOSED; disclosed: passed with $COUNT new exposure"
+          [ "$UNTICKETED" = "failure" ] || { echo "::error::a confirmed claim with no ticket did not fail the gate ($UNTICKETED)"; exit 1; }
+          [ "$LAPSED" = "failure" ] || { echo "::error::a ticket past its until date still let a confirmed claim through ($LAPSED)"; exit 1; }
+          echo "undisclosed: $UNDISCLOSED; disclosed: passed with $COUNT new exposure; confirmed: $UNTICKETED with no ticket, $LAPSED with a lapsed one, passed with a current one"

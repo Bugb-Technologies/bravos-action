@@ -10,7 +10,9 @@ as the pre-PR gate in [Bravos](https://docs.bugb.io/bravos/):
    the pull request description by its threat and asset id, for example
    `#cmdi on #api`.
 4. **No confirmed exploit on a changed file**, unless that file carries an
-   `@ticket` for it.
+   `@ticket` for the same threat and asset. A ticket with an `until` date counts
+   through that day (UTC). After it the claim blocks again, and the error names the
+   ticket and its date.
 
 It also writes `guardlink.sarif` for code scanning, and, where the repository keeps
 Bravos security decision records (`.guardlink/records/`), reports whether a code
@@ -42,13 +44,13 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - id: bravos
         uses: Bugb-Technologies/bravos-action@v1
       - if: always() && steps.bravos.outputs.sarif-file && github.event.pull_request.head.repo.full_name == github.repository
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: ${{ steps.bravos.outputs.sarif-file }}
           category: guardlink
@@ -79,8 +81,8 @@ re-runs the gate when the description is changed to disclose an exposure.
 ## The threat model
 
 The annotations come from your team or your coding agent. With Bravos
-(`npm install -g @bugb-technologies/bravos`), `bravos init` sets a repository up and
-its skills write the annotations; `bravos sync --ci` writes this gate and a nightly
+(`npm install -g @bugb-technologies/bravos`), `bravos setup` sets a repository up and
+its skills write the annotations. `bravos setup --ci` writes this gate and a nightly
 workflow as plain workflow files instead of this action. See
 [Run Bravos in CI/CD](https://docs.bugb.io/bravos/guides/run-bravos-in-cicd/).
 
